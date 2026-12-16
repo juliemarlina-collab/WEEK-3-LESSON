@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Job Match Arena</title>
-<meta name="claude:search" content="Classroom web app for a face-to-face English class on job-ad terminology. Groups play a recruiter: a term sprint, matching five candidate portfolios to five job ads with pinned evidence, duel questions, a pitch builder, and a final hiring twist with a decision matrix. Includes a lecturer panel with timer, call-out cards, answer key and scoring. Similar to a hiring simulation game or recruiter role-play.">
+<meta name="claude:search" content="Classroom web app for a face-to-face English class on job-ad terminology. Groups play a recruiter: a term sprint, a Word Hunt game with combos and power cards, matching five candidate profiles to five job ads with pinned evidence, and a final accounts-hiring twist with a decision matrix. Includes a lecturer panel with timer, call-out cards, answer key and scoring. Similar to a hiring simulation game or recruiter role-play.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap" rel="stylesheet">
@@ -14,6 +14,7 @@
 <header class="top">
   <div class="top-in">
     <div class="brand"><b>Job Match Arena</b><span>DUE50132 Communicative English 3 • Job ads terminology</span></div>
+    <span class="pill dbp" id="db-pill" hidden></span>
     <div class="xp" aria-live="polite">
       <div><b id="xp-n" class="tn">0</b><small id="xp-rank">Trainee Recruiter</small></div>
       <div class="bar" aria-hidden="true"><i id="xp-bar"></i></div>
@@ -24,6 +25,7 @@
 <nav class="tabs" aria-label="Rounds"><div class="tabs-in" id="tabs"></div></nav>
 <main><div id="view" class="view"></div></main>
 
+<button class="filesbtn" type="button" data-act="files">Case Files</button>
 <div class="fab" id="fab" role="timer" aria-label="Round timer">
   <span class="t tdisp" id="fab-t">00:00</span>
   <button type="button" data-act="tToggle" id="fab-go" aria-label="Start or pause timer">Start</button>
@@ -34,6 +36,9 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="data.js"></script>
+<script src="config.js"></script>
+<script src="viz.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

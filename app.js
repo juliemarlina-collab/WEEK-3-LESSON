@@ -8,7 +8,7 @@ const T_BY = Object.fromEntries(TERMS.map(t => [t.id, t]));
 
 function fresh() {
   return {
-    v: 1, stage: 'start', bm: false, sprintBest: 0,
+    v: 1, stage: 'start', sprintBest: 0, hunt: { best: 0, solved: 0, src: 0 },
     group: { name: '', members: '', section: '' },
     cloze: {}, match: {}, duel: {}, pitchCand: 'A',
     judge: [], jd: { group: '', r: [0, 0, 0, 0], q: '' },
@@ -17,8 +17,8 @@ function fresh() {
     ui: { cand: 'A', pa: null, pc: null }
   };
 }
-let S = (() => { try { const j = JSON.parse(localStorage.getItem(LS)); if (j && j.v === 1) return Object.assign(fresh(), j); } catch (e) { } return fresh(); })();
-const save = () => { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { } };
+let S = (() => { try { const j = JSON.parse(localStorage.getItem(LS)); if (j && j.v === 1) { const o = Object.assign(fresh(), j); if (!['start', 'hunt', 'match', 'final', 'report'].includes(o.stage)) o.stage = 'start'; return o; } } catch (e) { } return fresh(); })();
+const save = () => { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { } if (typeof syncSoon === 'function') syncSoon(); };
 const M = id => (S.match[id] = S.match[id] || { job: '', pairs: [], terms: [], wrong: 0, locked: false, correct: false, msg: '' });
 
 /* ---------- helpers ---------- */
@@ -61,11 +61,9 @@ const f1 = n => (Math.round(n * 10) / 10).toString();
 const clozeDone = () => CLOZE.filter((c, i) => S.cloze[i] && S.cloze[i].ok).length;
 const duelDone = () => DUELS.filter((d, i) => S.duel[i] && S.duel[i].ok).length;
 function xpParts() {
-  const cl = CLOZE.reduce((n, c, i) => { const q = S.cloze[i]; return n + (q && q.ok ? (q.t.length === 1 ? 10 : 5) : 0); }, 0);
   let mt = 0; CIDS.forEach(id => { const m = M(id); if (m.locked && m.correct) { mt += m.wrong === 0 ? 60 : m.wrong === 1 ? 40 : 20; mt += Math.min(validCount(id), 3) * 10 + Math.min(validTerms(id).length, 3) * 5; } });
-  const du = DUELS.reduce((n, d, i) => { const q = S.duel[i]; return n + (q && q.ok ? (q.t.length === 1 ? 15 : 7) : 0); }, 0);
   const f = S.fin;
-  return { sprint: S.sprintBest, cloze: cl, match: mt, duel: du, spot: f.spotOk ? 20 : 0, vote: f.vote ? 10 : 0, twist: f.twist ? 100 : 0, verdict: f.submitted ? 100 : 0, exit: S.exit.used.length >= 3 ? 30 : 0 };
+  return { hunt: S.hunt.best, match: mt, spot: f.spotOk ? 20 : 0, vote: f.vote ? 10 : 0, twist: f.twist ? 100 : 0, verdict: f.submitted ? 100 : 0, exit: S.exit.used.length >= 3 ? 30 : 0 };
 }
 const xpTotal = () => Object.values(xpParts()).reduce((a, b) => a + b, 0);
 const RANKS = [[0, 'Trainee Recruiter'], [150, 'Junior Recruiter'], [400, 'Senior HR Specialist'], [700, 'Chief Talent Partner']];
@@ -73,15 +71,16 @@ function rankOf(x) { let r = RANKS[0][1]; RANKS.forEach(([n, t]) => { if (x >= n
 function stageDone(id) {
   switch (id) {
     case 'start': return !!S.group.name.trim();
-    case 'sprint': return S.sprintBest > 0 && clozeDone() === CLOZE.length;
+    case 'hunt': return S.hunt.solved >= HUNT_IDS.length;
     case 'match': return CIDS.every(c => M(c).locked && M(c).correct);
-    case 'duel': return duelDone() === DUELS.length;
     case 'final': return S.fin.submitted;
     case 'report': return S.exit.used.length >= 3;
   } return false;
 }
 function updateHeader() {
-  const x = xpTotal(); $('#xp-n').textContent = x; $('#xp-rank').textContent = rankOf(x);
+  const x = xpTotal(), rk = rankOf(x), prev = updateHeader.px || 0, pr = updateHeader.pr;
+  tween(prev, x, 700, v => $('#xp-n').textContent = Math.round(v)); updateHeader.px = x;
+  $('#xp-rank').textContent = rk; if (pr && pr !== rk && x > prev) { burst($('.xp')); toast('Rank up: ' + rk + '!'); } updateHeader.pr = rk;
   $('#xp-bar').style.width = Math.min(100, Math.round(x / 9)) + '%';
   $$('.tab').forEach(t => t.classList.toggle('done', stageDone(t.dataset.id)));
 }
@@ -123,97 +122,115 @@ function banner(id, kicker, title, text, pills = []) {
 function render() {
   const keep = $$('.pane').map(p => p.scrollTop);
   const v = $('#view');
-  const fn = { start: vStart, sprint: vSprint, match: vMatch, duel: vDuel, final: vFinal, report: vReport }[S.stage];
+  const fn = { start: vStart, hunt: vHunt, match: vMatch, final: vFinal, report: vReport }[S.stage];
   v.innerHTML = fn();
   $$('.pane').forEach((p, i) => { if (keep[i]) p.scrollTop = keep[i]; });
-  if (S.stage === 'sprint') drawSM();
-  updateHeader(); tDraw();
+  if (S.stage === 'hunt') drawHunt();
+  updateHeader(); tDraw(); postRender(v);
 }
 
+function caseFiles(label) {
+  const items = [...Object.values(JOBS).map(j => ['Job ad', j.short + ': ' + j.role, j.img, j.color]), ...CIDS.map(c => ['Profile', c + '. ' + CANDS[c].name, CANDS[c].img, CANDS[c].color])];
+  return `<div class="gallery">${items.map(([k, t, img, col]) => `<button class="gal" style="border-top:4px solid ${col}" data-act="poster" data-v="${esc(img)}" data-t="${esc(k + ' • ' + t)}"><img src="${img}" alt="${esc(k + ': ' + t)}" loading="lazy"><span><small class="muted">${k}</small><br>${esc(t)}</span></button>`).join('')}</div>`;
+}
 function vStart() {
-  const rows = STAGES.slice(1, 5).map(s => `<tr><th>${esc(s.label)}</th>${roleMap(s.id).map(r => `<td>${esc(r.who.join(', ')) || '<span class="muted">—</span>'}</td>`).join('')}</tr>`).join('');
+  const rows = STAGES.slice(1, 4).map(s => `<tr><th>${esc(s.label.split(':')[0])}</th>${roleMap(s.id).map(r => `<td>${esc(r.who.join(', ')) || '<span class="muted">—</span>'}</td>`).join('')}</tr>`).join('');
   return `
   <section class="banner">
     <div class="kicker">DUE50132 Communicative English 3 • Job ads terminology</div>
-    <h2>Job Match Challenge: who fits the job?</h2>
-    <p>You are an HR recruitment team. Read five job ads and five candidate portfolios, match each candidate to the most suitable job, and defend your decision with evidence and the right terminology.</p>
-    <div class="row"><span class="pill">5 job ads × 5 candidates</span><span class="pill">Groups of 4 to 5</span><span class="pill">About 100 minutes</span></div>
+    <h2>Case Files: decode the job market</h2>
+    <p>Five job ads. Five candidate profiles. Your team hunts the language, then matches every candidate to the right job and proves it. Posters are your evidence, so open the Case Files whenever you need them.</p>
+    <div class="row"><span class="pill">2 activities + bonus</span><span class="pill">Teams of 4 to 5</span><span class="pill">Combo, timer, power cards</span></div>
   </section>
-  <section class="card"><h3>How the day works</h3>
+  <section class="card"><h3>Your journey</h3><div style="padding:6px 8px 40px">${journey()}</div></section>
+  <section class="card"><h3>Case Files (tap a poster to read it full size)</h3><p class="muted" style="margin:4px 0 12px">Everything you need is on these posters. You can reopen them any time with the Case Files button at the bottom left.</p>${caseFiles()}</section>
+  <section class="card"><h3>The two activities</h3>
     <div class="steps" style="margin-top:12px">
-      <div class="step"><b>1. Warm up</b><span>Beat the Term Sprint: match terms and fill in job-ad sentences.</span></div>
-      <div class="step"><b>2. Match and prove</b><span>Pin one line from the job ad and one from the portfolio for each match. Evidence must come from <mark>both sides</mark>.</span></div>
-      <div class="step"><b>3. Defend and decide</b><span>Answer duel cards, pitch to the class, then solve the SD Dream World hiring twist.</span></div>
+      <div class="step"><b>Activity 1: Word Hunt</b><span>10 words, 10 definitions. Read a clue, pick the word, then tap the poster where you found it. Chain correct answers for a <mark>combo</mark>. Use power cards wisely.</span></div>
+      <div class="step"><b>Activity 2: Match and Prove</b><span>Match each candidate to a job ad. Pin one line from the ad and one from the profile as evidence. First-try matches earn the most.</span></div>
+      <div class="step"><b>Bonus: SD Dream World</b><span>An accounts job, three finalists and a contradiction in the ad. Spot it and decide.</span></div>
     </div>
-    <p class="note" style="margin-top:12px"><b>Important rule:</b> do not match by photo or design colour. Match by qualifications, experience, skills, attributes and job requirements.</p>
+    <p class="note" style="margin-top:12px"><b>Rule:</b> never match by photo or design colour. Use qualifications, experience, skills, attributes and requirements.</p>
   </section>
   <div class="grid2">
-    <section class="card" style="display:grid;gap:12px;align-content:start"><h3>Your recruiting team</h3>
-      <div class="field"><label for="g-name">Group or agency name</label><input id="g-name" type="text" data-bind="group.name" value="${esc(S.group.name)}" placeholder="e.g. Apex Talent Group 3"></div>
+    <section class="card" style="display:grid;gap:12px;align-content:start"><h3>Your team</h3>
+      <div class="field"><label for="g-name">Team name</label><input id="g-name" type="text" data-bind="group.name" value="${esc(S.group.name)}" placeholder="e.g. Audit Squad 3"></div>
       <div class="field"><label for="g-mem">Members (separate with commas)</label><textarea id="g-mem" rows="3" data-bind="group.members" data-rerole="1" placeholder="Aina, Daniel, Siti, Farisya">${esc(S.group.members)}</textarea></div>
       <div class="field"><label for="g-sec">Class, section and date</label><input id="g-sec" type="text" data-bind="group.section" value="${esc(S.group.section)}" placeholder="e.g. DPM5A • Week 3"></div>
     </section>
     <section class="card" style="display:grid;gap:10px;align-content:start"><h3>Roles rotate every round</h3>
-      <p class="muted small">Everyone gets a turn at every job. The roles move one seat each round.</p>
+      <p class="muted small">Everyone gets a turn at every job.</p>
       <div class="tablewrap"><table><thead><tr><th>Round</th>${ROLES.map(r => `<th>${esc(r.r)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
       <div class="small muted">${ROLES.map(r => `<b>${esc(r.r)}:</b> ${esc(r.d)}`).join(' • ')}</div>
     </section>
   </div>
-  <section class="card"><h3>Poster library</h3>
-    <p class="muted" style="margin:4px 0 12px">No printouts on your table? Tap any poster to read it full size on this device.</p>
-    <div class="gallery">${[...Object.values(JOBS).map(j => ['job', j.id, j.short + ': ' + j.role, j.img]), ...CIDS.map(c => ['cand', c, 'Candidate ' + c + ': ' + CANDS[c].name, CANDS[c].img])].map(([k, id, label, img]) => `<button class="gal" data-act="poster" data-v="${esc(img)}" data-t="${esc(label)}"><img src="${img}" alt="${esc(label)}" loading="lazy"><span>${esc(label)}</span></button>`).join('')}</div>
-  </section>
-  <section class="card"><h3>Class flow</h3><div class="timeline" style="margin-top:8px">
-    ${[['5 min', 'Form groups, enter team details, check roles'], ['12 min', 'Term Sprint: speed match and sentence cloze'], ['25 min', 'Match and Prove: read, highlight, pin evidence, lock matches'], ['30 min', 'Duel cards, pitch rehearsal, then each group presents for 2 minutes while others judge'], ['20 min', 'SD Dream World: spot the trap, hot seat, confidential HR twist, final verdict'], ['5 min', 'Report, copy your table, exit ticket']].map(([a, b]) => `<div class="tl"><b>${a}</b><span>${b}</span></div>`).join('')}
-  </div></section>
-  <div class="row"><button class="btn" data-act="go" data-id="sprint">Start: Term Sprint</button></div>`;
+  <div class="row"><button class="btn" data-act="go" data-id="hunt">Start Activity 1</button></div>`;
 }
 
-/* ---- sprint ---- */
-const SM = { on: false, time: 60, ids: [], defs: [], t: null, d: null, solved: [], score: 0, h: null, end: false, bad: null };
-function smStart() {
-  clearInterval(SM.h); const ids = shuffle(TERMS.map(t => t.id)).slice(0, 6);
-  Object.assign(SM, { ids, defs: shuffle(ids), t: null, d: null, solved: [], score: 0, time: 60, on: true, end: false, bad: null });
-  SM.h = setInterval(() => { SM.time--; const e = $('#sm-time'); if (e) e.textContent = SM.time; if (SM.time <= 0) smEnd(); }, 1000);
-  drawSM();
+/* ---- Activity 1: Word Hunt ---- */
+function huntSources(id) {
+  const out = [];
+  Object.values(JOBS).forEach(j => { if (j.terms.includes(id) || (HUNT_RX[id] && j.lines.some(l => HUNT_RX[id].test(l[1])))) out.push('job-' + j.id); });
+  CIDS.forEach(c => { if (HUNT_RX[id] && CANDS[c].lines.some(l => HUNT_RX[id].test(l[1]))) out.push('cand-' + c); });
+  return out;
 }
-function smEnd() {
-  clearInterval(SM.h); SM.on = false; SM.end = true;
-  SM.score = SM.solved.length * 10 + (SM.solved.length === 6 ? Math.max(0, SM.time) : 0);
-  if (SM.score > S.sprintBest) S.sprintBest = SM.score;
-  save(); drawSM(); updateHeader();
+const HU = { on: false, end: false, ids: [], order: [], i: 0, time: 240, combo: 0, maxCombo: 0, score: 0, ok: 0, awaiting: null, hidden: [], cards: { peek: 1, fifty: 1, freeze: 1 }, bad: null, h: null, flash: '' };
+const mult = c => c >= 6 ? 3 : c >= 3 ? 2 : 1;
+function huStart() {
+  clearInterval(HU.h);
+  Object.assign(HU, { on: true, end: false, ids: [...HUNT_IDS], order: shuffle(HUNT_IDS), i: 0, time: 240, combo: 0, maxCombo: 0, score: 0, ok: 0, awaiting: null, hidden: [], cards: { peek: 1, fifty: 1, freeze: 1 }, bad: null, flash: '' });
+  HU.h = setInterval(() => { HU.time--; const e = $('#hu-time'); if (e) e.textContent = mmss(HU.time); const b = $('#hu-bar'); if (b) b.style.width = (HU.time / 240 * 100) + '%'; if (HU.time <= 0) huEnd(); }, 1000);
+  drawHunt();
 }
-function smPick(kind, id) {
-  if (!SM.on || SM.solved.includes(id)) return;
-  SM[kind] = id;
-  if (SM.t && SM.d) {
-    if (SM.t === SM.d) { SM.solved.push(SM.t); SM.t = SM.d = null; if (SM.solved.length === 6) { smEnd(); return; } }
-    else { SM.bad = { t: SM.t, d: SM.d }; SM.t = SM.d = null; setTimeout(() => { SM.bad = null; drawSM(); }, 420); }
-  }
-  drawSM();
+function huEnd() {
+  clearInterval(HU.h); HU.on = false; HU.end = true;
+  const bonus = HU.ok === HUNT_IDS.length ? Math.min(60, Math.max(0, HU.time)) : 0; HU.score += bonus; HU.bonus = bonus;
+  if (HU.score > S.hunt.best) S.hunt.best = HU.score; if (HU.ok > S.hunt.solved) S.hunt.solved = HU.ok;
+  save(); drawHunt(); updateHeader(); burst($('.hu-card') || $('#hu-area'));
 }
-function drawSM() {
-  const a = $('#sm-area'); if (!a) return;
-  if (!SM.on && !SM.end) { a.innerHTML = `<p class="muted">Match 6 terms with their meanings in 60 seconds. Clear the board early for a time bonus. Your best round counts.</p><div class="row"><button class="btn" data-act="smStart">Start Speed Match</button><span class="pill">Best: ${S.sprintBest} XP</span></div>`; return; }
-  const col1 = SM.ids.map(id => `<button class="sm-item ${SM.t === id ? 'sel' : ''} ${SM.solved.includes(id) ? 'solved' : ''} ${SM.bad && SM.bad.t === id ? 'shake' : ''}" data-act="smT" data-id="${id}" ${SM.end ? 'disabled' : ''}>${esc(T_BY[id].term)}</button>`).join('');
-  const col2 = SM.defs.map(id => `<button class="sm-item ${SM.d === id ? 'sel' : ''} ${SM.solved.includes(id) ? 'solved' : ''} ${SM.bad && SM.bad.d === id ? 'shake' : ''}" data-act="smD" data-id="${id}" ${SM.end ? 'disabled' : ''}>${esc(T_BY[id].def)}</button>`).join('');
-  a.innerHTML = `<div class="row" style="justify-content:space-between"><span class="timer-big tn" aria-live="off"><span id="sm-time">${SM.time}</span>s</span><span class="pill">Matched ${SM.solved.length} / 6</span></div>
-  <div class="sm-board"><div class="sm-col">${col1}</div><div class="sm-col">${col2}</div></div>
-  ${SM.end ? `<div class="note ${SM.solved.length === 6 ? 'ok' : ''}"><b>Round over:</b> ${SM.score} XP this round. Best: ${S.sprintBest} XP. ${SM.solved.length === 6 ? 'Board cleared with a time bonus.' : 'Review the Term Bank below and try again.'}</div><div class="row"><button class="btn" data-act="smStart">Play again with new terms</button></div>` : '<p class="muted small">Tap a term, then tap its meaning.</p>'}`;
+function huAnswer(id) {
+  if (!HU.on || HU.awaiting) return;
+  const cur = HU.order[HU.i];
+  if (id === cur) {
+    HU.combo++; HU.maxCombo = Math.max(HU.maxCombo, HU.combo); const g = 10 * mult(HU.combo); HU.score += g; HU.ok++; HU.awaiting = cur; HU.flash = '+' + g + (mult(HU.combo) > 1 ? ' (combo ×' + mult(HU.combo) + ')' : '');
+  } else { HU.combo = 0; HU.bad = id; HU.hidden.push(id); setTimeout(() => { HU.bad = null; drawHunt(); }, 450); HU.flash = 'Combo broken. Check the posters!'; }
+  drawHunt();
 }
-function vSprint() {
-  const cl = CLOZE.map((c, i) => {
-    const q = S.cloze[i]; const order = shuffle([c.a, ...c.d], seeded(i + 3));
-    const sentence = esc(c.s).replace('___', `<span class="blank">${q && q.ok ? esc(T_BY[c.a].term) : '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;'}</span>`);
-    const opts = order.map(id => { const tried = q && q.t.includes(id); const cls = q && q.ok && id === c.a ? 'right' : (tried && id !== c.a ? 'wrong' : ''); return `<button class="opt ${cls}" data-act="cloze" data-i="${i}" data-id="${id}" ${q && q.ok ? 'disabled' : ''}>${esc(T_BY[id].term)}</button>`; }).join('');
-    return `<div class="cloze"><div class="s"><b class="muted">${i + 1}.</b> ${sentence}</div><div class="opts">${opts}</div>${q && q.ok ? `<div class="note ok small">${esc(c.src)} <b>BM:</b> ${esc(T_BY[c.a].bm)}</div>` : (q ? '<div class="note bad small">Not yet. Check the Term Bank below and try another term.</div>' : '')}</div>`;
-  }).join('');
-  const bank = TERMS.map(t => `<div class="term"><b>${esc(t.term)}${t.core ? '' : ' <span class="pill">bonus</span>'}</b><span>${esc(t.def)}</span>${S.bm ? `<span class="bmx">BM: ${esc(t.bm)}</span>` : ''}<span class="ex">“${esc(t.ex)}”</span></div>`).join('');
-  return banner('sprint', 'Round 1', 'Term Sprint', 'Warm up with the language of job ads. You will use these terms to defend every match later, so learn them in context.', ['Speed Match', 'Sentence Cloze', `${clozeDone()} / ${CLOZE.length} sentences done`]) + `
-  <section class="card" style="display:grid;gap:12px"><h3>Speed Match</h3><div id="sm-area" style="display:grid;gap:12px"></div></section>
-  <section class="card" style="display:grid;gap:12px"><h3>Fill in the job-ad sentence</h3><p class="muted">Every sentence comes from the real job ads and portfolios in your pack.</p><div style="display:grid;gap:10px">${cl}</div></section>
-  <section class="card" style="display:grid;gap:12px"><div class="row" style="justify-content:space-between"><h3>Term Bank</h3><button class="chip" aria-pressed="${S.bm}" data-act="bm">Show Bahasa Malaysia</button></div><div class="bank">${bank}</div></section>
-  <div class="row"><button class="btn" data-act="go" data-id="match">Next: Match and Prove</button></div>`;
+function huSource(key) {
+  const cur = HU.awaiting; if (!cur) return;
+  const ok = huntSources(cur).includes(key);
+  if (ok) { HU.score += 5; HU.flash = '+5 evidence spotted'; } else HU.flash = 'Not in that poster. Moving on.';
+  next(); function next() { HU.awaiting = null; HU.hidden = []; HU.i++; if (HU.i >= HUNT_IDS.length) { huEnd(); return; } drawHunt(); }
+}
+function huCard(k) {
+  if (!HU.on || !HU.cards[k] || HU.awaiting) return;
+  const cur = HU.order[HU.i];
+  if (k === 'peek') { const src = huntSources(cur)[0]; const img = src.startsWith('job-') ? JOBS[src.slice(4)].img : CANDS[src.slice(5)].img; HU.cards.peek--; openPoster(img, 'Peek: one place this word appears'); return; }
+  if (k === 'fifty') { const wrong = shuffle(HUNT_IDS.filter(x => x !== cur && !HU.hidden.includes(x))); HU.hidden.push(...wrong.slice(0, 4)); HU.cards.fifty--; }
+  if (k === 'freeze') { HU.time += 20; HU.cards.freeze--; HU.flash = '+20 seconds'; }
+  drawHunt();
+}
+function drawHunt() {
+  const a = $('#hu-area'); if (!a) return;
+  if (!HU.on && !HU.end) { a.innerHTML = `<div class="note info"><b>How to play:</b> 4 minutes. A clue shows a meaning. Tap the matching word, then tap the poster where you found it. Correct answers in a row build a combo (×2 from 3, ×3 from 6). A wrong tap resets it. Tip: read the Case Files first.</div><div class="row"><button class="btn" data-act="huStart">Start Word Hunt</button><span class="pill">Best: ${S.hunt.best} XP</span><span class="pill">Words found: ${S.hunt.solved} / 10</span></div>`; return; }
+  if (HU.end) { const all = HU.ok === HUNT_IDS.length; a.innerHTML = `<div class="hu-card" style="display:grid;gap:12px;text-align:center"><h3>${all ? 'Board cleared!' : 'Time up!'}</h3><div class="donuts" style="justify-items:center">${donut('hu-ok', HU.ok, 10, 'Words found', 'var(--ok)')}${donut('hu-cb', HU.maxCombo, 10, 'Best combo', 'var(--accent)')}${donut('hu-sc', Math.min(HU.score, 350), 350, 'Score (XP)', '#c2488a')}</div><p class="muted">${HU.score} XP this round${HU.bonus ? ' including a ' + HU.bonus + ' XP time bonus' : ''}. Best: ${S.hunt.best} XP.</p><div class="row" style="justify-content:center"><button class="btn" data-act="huStart">Play again (new order)</button><button class="btn ghost" data-act="go" data-id="match">Next: Activity 2</button></div></div>`; return; }
+  const cur = HU.order[HU.i], t = T_BY[cur];
+  const tray = HU.ids.map(id => { const done = HU.order.slice(0, HU.i + (HU.awaiting ? 1 : 0)).includes(id); const hid = HU.hidden.includes(id) && !done; return `<button class="chip hu-w ${done ? 'good' : ''} ${HU.bad === id ? 'nope shake' : ''}" data-act="huPick" data-id="${id}" ${done || hid ? 'disabled' : ''} style="${hid ? 'opacity:.25' : ''}">${esc(T_BY[id].term)}</button>`; }).join('');
+  const posters = [...Object.values(JOBS).map(j => ['job-' + j.id, 'Ad', j.short, j.img]), ...CIDS.map(c => ['cand-' + c, 'Profile', c + '. ' + CANDS[c].name.split(' ')[0], CANDS[c].img])];
+  const srcPicker = HU.awaiting ? `<div class="note ok"><b>Correct: ${esc(T_BY[HU.awaiting].term)}!</b> ${esc(HU.flash)}. Now: <b>which poster is it from?</b> (+5 XP)</div><div class="gallery">${posters.map(([k, kind, label, img]) => `<button class="gal" data-act="huSrc" data-id="${k}"><img src="${img}" alt="" loading="lazy"><span><small class="muted">${kind}</small><br>${esc(label)}</span></button>`).join('')}</div><div class="row"><button class="btn ghost sm" data-act="huSrc" data-id="skip">Skip this bonus</button></div>` : '';
+  a.innerHTML = `<div class="row" style="justify-content:space-between"><span class="timer-big tn"><span id="hu-time">${mmss(HU.time)}</span></span><span class="pill">Word ${HU.i + 1} / 10</span><span class="pill ${HU.combo >= 3 ? 'ok' : ''}">Combo ×${mult(HU.combo)} (${HU.combo})</span><span class="pill">${HU.score} XP</span></div>
+  <div class="hbar"><div class="ht"><i id="hu-bar" style="width:${HU.time / 240 * 100}%;background:var(--accent)"></i></div></div>
+  <div class="note" style="font-size:1.15rem"><b>Clue:</b> ${esc(t.def)}.<br><span class="muted small">Find it in the job ads or the candidate profiles.</span></div>
+  ${HU.awaiting ? '' : `<div class="row"><button class="btn ghost sm" data-act="huCard" data-id="peek" ${HU.cards.peek ? '' : 'disabled'}>Peek poster (${HU.cards.peek})</button><button class="btn ghost sm" data-act="huCard" data-id="fifty" ${HU.cards.fifty ? '' : 'disabled'}>Remove 4 wrong (${HU.cards.fifty})</button><button class="btn ghost sm" data-act="huCard" data-id="freeze" ${HU.cards.freeze ? '' : 'disabled'}>+20 seconds (${HU.cards.freeze})</button><span class="muted small">${esc(HU.flash || '')}</span></div><div class="chips">${tray}</div>`}
+  ${srcPicker}`;
+}
+function vHunt() {
+  const bank = HUNT_IDS.map(id => { const t = T_BY[id]; return `<div class="term"><b>${esc(t.term)}</b><span>${esc(t.def)}</span><span class="ex">“${esc(t.ex)}”</span></div>`; }).join('');
+  return banner('hunt', 'Activity 1', 'Word Hunt', 'Ten words from the job ads and candidate profiles. Match each word to its definition, then prove where you found it.', ['10 words', 'Combo bonus', `${S.hunt.solved} / 10 found`]) + `
+  <section class="card" style="display:grid;gap:12px"><h3>Play</h3><div id="hu-area" style="display:grid;gap:12px"></div></section>
+  <section class="card" style="display:grid;gap:12px"><h3>Case Files</h3><p class="muted small">Read the posters before you start (or use the Case Files button any time). Tap to enlarge.</p>${caseFiles()}</section>
+  <section class="card" style="display:grid;gap:12px"><h3>Word list (check after the game)</h3><div class="bank">${bank}</div></section>
+  <div class="row"><button class="btn ghost" data-act="go" data-id="start">Back</button><button class="btn" data-act="go" data-id="match">Next: Activity 2</button></div>`;
 }
 
 /* ---- match ---- */
@@ -254,44 +271,12 @@ function vMatch() {
   } else {
     bench = `<div class="note info">${m.msg ? esc(m.msg) + '<br>' : ''}Choose the job ad you think fits ${esc(C.name)}. You only get full marks for first-try matches, so read before you tap.</div>`;
   }
-  return banner('match', 'Round 2', 'Match and Prove', 'Pick the best job ad for each candidate. Then prove it: pin one line from the job ad together with the portfolio line that answers it.', [`${done} / 5 locked`, 'Evidence from BOTH sides']) + `
-  <section class="card" style="display:grid;gap:12px"><h3>Candidates</h3><div class="board">${board}</div>
+  return banner('match', 'Activity 2', 'Match and Prove', 'Open the Case Files, then pick the best job ad for each candidate. Then prove it: pin one line from the job ad together with the portfolio line that answers it.', [`${done} / 5 locked`, 'Evidence from BOTH sides']) + `
+  <section class="card" style="display:grid;gap:12px"><h3>Match map</h3><p class="muted small">Tap a candidate. Lines draw in when you lock a match; thicker lines mean stronger evidence.</p>${matchWeb()}<h3>Candidates</h3><div class="board">${board}</div>
     <div class="score"><div class="sc"><small>Correct matching</small><b>${f1(sc.match)} / 5</b></div><div class="sc"><small>Clear evidence</small><b>${f1(sc.ev)} / 5</b></div><div class="sc"><small>Terminology use</small><b>${sc.term} / 5</b></div><div class="sc"><small>Presentation and teamwork</small><b>Lecturer</b></div></div></section>
-  <section class="card" style="display:grid;gap:14px"><div class="row" style="justify-content:space-between;align-items:flex-start"><div class="row" style="flex-wrap:nowrap"><img class="thumb" src="${C.img}" alt=""><div><h3>Candidate ${cid}: ${esc(C.name)}</h3><span class="muted">${esc(C.tag)}</span></div></div><button class="btn ghost sm" data-act="poster" data-v="${C.img}" data-t="Candidate ${cid}: ${esc(C.name)}">View portfolio poster</button></div>
+  <section class="card" style="display:grid;gap:14px"><div class="row" style="justify-content:space-between;align-items:flex-start"><div class="row" style="flex-wrap:nowrap"><img class="thumb" src="${C.img}" alt=""><div><h3>Candidate ${cid}: ${esc(C.name)}</h3><span class="muted">${esc(C.tag)}</span></div></div><div class="row">${ring('ev-' + cid, Math.min(ok ? validCount(cid) : m.pairs.length, 3) / 3, 'Evidence strength', ok ? 'var(--ok)' : 'var(--accent)', 72, Math.min(ok ? validCount(cid) : m.pairs.length, 3) + '/3')}<span class="muted small">${ok ? 'Strong pairs' : 'Pinned pairs'}</span><button class="btn ghost sm" data-act="poster" data-v="${C.img}" data-t="Candidate ${cid}: ${esc(C.name)}">View portfolio poster</button></div></div>
     <div><h4>Step 1. Choose the job ad</h4><div class="jobs" style="margin-top:8px">${jobs}</div></div>${bench}</section>
-  <div class="row"><button class="btn ghost" data-act="go" data-id="sprint">Back</button><button class="btn" data-act="go" data-id="duel">Next: Duel and Pitch</button></div>`;
-}
-
-/* ---- duel + pitch ---- */
-function vDuel() {
-  const cards = DUELS.map((d, i) => {
-    const q = S.duel[i];
-    const opts = d.o.map((o, k) => { const tried = q && q.t.includes(k); const cls = q && q.ok && k === d.a ? 'right' : (tried && k !== d.a ? 'wrong' : ''); return `<button class="${cls}" data-act="duel" data-i="${i}" data-k="${k}" ${q && q.ok ? 'disabled' : ''}>${String.fromCharCode(65 + k)}. ${esc(o)}</button>`; }).join('');
-    return `<div class="duel"><b><span class="muted">${i + 1}.</span> ${esc(d.q)}</b><div class="mc">${opts}</div>${q && q.ok ? `<div class="note ok small"><b>Why:</b> ${esc(d.why)}</div><div class="sentence small"><b>Say it aloud:</b> ${esc(d.say)}</div>` : (q ? '<div class="note bad small">Not quite. Reread the job ad and the portfolio, then try again.</div>' : '')}</div>`;
-  }).join('');
-  const pc = S.pitchCand, C = CANDS[pc], m = M(pc), ok = m.locked && m.correct, J = JOBS[C.job];
-  const ev = ok ? evalPairs(pc).filter(e => e.ok) : [];
-  const ms = members(); const speaker = ms.length ? ms[CIDS.indexOf(pc) % ms.length] : '';
-  const pick = n => ev[n] ? `“${J.lines[ev[n].a][1]}”` : '…';
-  const have = n => ev[n] ? `“${C.lines[ev[n].c][1]}”` : '…';
-  const tl = ok ? validTerms(pc).map(t => T_BY[t].term).join(', ') : '';
-  const script = ok ? `We match Candidate ${pc} with the ${J.short} job ad because the job ad requires ${pick(0)}, and the candidate has ${have(0)}.\nThis candidate is suitable because he/she meets ${pick(1)}: ${have(1)}.\nThe strongest evidence is ${pick(2)} with ${have(2)}.${tl ? '\nTerms we used: ' + tl + '.' : ''}` : '';
-  const cands = CIDS.map(c => `<button class="chip" aria-pressed="${pc === c}" data-act="pitchC" data-id="${c}">Candidate ${c}</button>`).join('');
-  const jd = S.jd; const jtotal = jd.r.reduce((a, b) => a + b, 0);
-  const crit = ['Correct matching', 'Clear evidence', 'Terminology use', 'Presentation and teamwork'];
-  const jcards = S.judge.map((j, i) => `<li><span><b>${esc(j.group || 'Group')}</b> • ${j.r.join(' / ')} • “${esc(j.q || 'no question')}”</span><span><b class="tn">${j.r.reduce((a, b) => a + b, 0)} / 20</b> <button class="btn sm ghost" data-act="jdel" data-i="${i}" aria-label="Delete card">✕</button></span></li>`).join('');
-  return banner('duel', 'Round 3', 'Duel and Pitch', 'Defend your reasoning against tricky tie-breaks, rehearse a 2-minute pitch, then judge the other groups.', [`${duelDone()} / ${DUELS.length} duels won`, '2 minutes per group']) + `
-  <section class="card" style="display:grid;gap:12px"><h3>Evidence Duel</h3><p class="muted">Each card is a tie-break question another team could ask you. Read it aloud to your group, agree an answer, then tap it. After each correct answer, say the sentence aloud.</p>${cards}</section>
-  <section class="card" style="display:grid;gap:12px"><h3>Pitch Builder</h3><p class="muted">Your pinned evidence fills the sentence frames. Practise it aloud, then present.</p><div class="chips">${cands}</div>
-    ${ok ? `<div class="sentence" style="white-space:pre-line">${esc(script)}</div><div class="row">${speaker ? `<span class="pill">Suggested speaker: ${esc(speaker)}</span>` : ''}<button class="btn sm" data-act="tStart" data-v="2">Start 2 min pitch timer</button><button class="btn sm ghost" data-act="copy" data-v="pitch">Copy script</button></div>` : `<div class="note">Lock Candidate ${pc}'s match in Match and Prove first, then your pitch appears here.</div>`}
-    <div class="note info small"><b>Sentence frames:</b> We match Candidate ___ with Job Ad ___ because… • The job ad requires ___, and the candidate has… • This candidate is suitable because he/she meets… • The strongest evidence is…</div></section>
-  <section class="card" style="display:grid;gap:12px"><h3>Judge card: listen and score another group</h3><p class="muted">Fill one card while another group presents. Use the same four marks as the lecturer (out of 5 each).</p>
-    <div class="field"><label for="jd-g">Group presenting</label><input id="jd-g" type="text" data-bind="jd.group" value="${esc(jd.group)}" placeholder="Group name"></div>
-    ${crit.map((c, k) => `<div class="row" style="justify-content:space-between"><b>${c}</b><div class="stars">${[1, 2, 3, 4, 5].map(n => `<button aria-pressed="${jd.r[k] === n}" data-act="jstar" data-k="${k}" data-n="${n}" aria-label="${c} ${n}">${n}</button>`).join('')}</div></div>`).join('')}
-    <div class="field"><label for="jd-q">One question you would ask them</label><input id="jd-q" type="text" data-bind="jd.q" value="${esc(jd.q)}" placeholder="Why did you not choose Candidate E for NovaSpark?"></div>
-    <div class="row"><span class="pill">Total ${jtotal} / 20</span><button class="btn" data-act="jsave">Save judge card</button></div>
-    ${S.judge.length ? `<ul class="leader">${jcards}</ul>` : ''}</section>
-  <div class="row"><button class="btn ghost" data-act="go" data-id="match">Back</button><button class="btn" data-act="go" data-id="final">Next: SD Dream World</button></div>`;
+  <div class="row"><button class="btn ghost" data-act="go" data-id="hunt">Back</button><button class="btn" data-act="go" data-id="final">Next: Bonus, SD Dream World</button></div>`;
 }
 
 /* ---- final ---- */
@@ -300,6 +285,7 @@ function totalsMatrix() {
   MATRIX.forEach(r => { const w = f.weights[r.id] === 2 ? 2 : 1; Object.keys(out).forEach(k => { const v = f.rate[r.id + '|' + k]; if (v !== undefined) out[k] += w * v; }); });
   return out;
 }
+function mxMax() { return MATRIX.reduce((n, r) => n + (S.fin.weights[r.id] === 2 ? 4 : 2), 0); }
 function vFinal() {
   const f = S.fin; const A = SD_AD;
   const adLine = (t, i) => { const sel = f.spot.includes(i); const cls = f.spotOk && SD_AD.trap.includes(i) ? 'trapok' : (sel ? 'sel' : ''); return `<button class="adl ${cls}" data-act="spot" data-i="${i}">${esc(t)}</button>`; };
@@ -316,7 +302,7 @@ function vFinal() {
   const mx = MATRIX.map(r => `<tr><td>${esc(r.c)}</td><td class="c"><button class="wbtn" data-act="weight" data-id="${r.id}" aria-pressed="${f.weights[r.id] === 2}">${f.weights[r.id] === 2 ? 'Essential ×2' : 'Advantage ×1'}</button></td>${Object.keys(names).map(k => { const v = f.rate[r.id + '|' + k]; return `<td class="c"><button class="cell" data-act="rate" data-id="${r.id}" data-k="${k}" ${v !== undefined ? `data-v="${v}"` : ''} aria-label="${esc(r.c)} for ${names[k]}">${v === 2 ? '✓' : v === 1 ? '~' : v === 0 ? '✗' : '·'}</button></td>`; }).join('')}</tr>`).join('');
   const hireOpts = ['', 'sarah', 'amir', 'aisyah', 'readvertise'].map(v => `<option value="${v}" ${f.hire === v ? 'selected' : ''}>${v === '' ? '-- Select final decision --' : v === 'readvertise' ? 'Re-advertise the vacancy' : names[v]}</option>`).join('');
   const mism = f.hire && f.hire !== 'readvertise' && best[1] > 0 && best[0] !== f.hire;
-  return banner('final', 'Round 4', 'The SD Dream World Challenge', 'One vacancy, three finalists, and a job ad that does not agree with itself. Read closely, interview wisely, then make the call and defend it.', ['1 vacancy', 'Hot seat: 2 questions per finalist', 'Confidential twist']) + `
+  return banner('final', 'Bonus', 'The SD Dream World Challenge', 'One vacancy, three finalists, and a job ad that does not agree with itself. Read closely, interview wisely, then make the call and defend it.', ['1 vacancy', 'Hot seat: 2 questions per finalist', 'Confidential twist']) + `
   <section class="card" style="display:grid;gap:12px"><h3>Step 1. Read the job ad and spot the trap</h3><p class="muted">Two requirements in this ad pull in opposite directions. Tap the two lines that conflict, then press Check.</p>
     <div class="ad"><header><span class="small" style="opacity:.85">Educational sample job advertisement</span><h3>${esc(A.role)}</h3><span>${esc(A.co)} • ${esc(A.loc)} • Full-time</span></header>
       <div class="body"><div><b>Key responsibilities</b><ul style="margin:6px 0 0;padding-left:18px">${A.resp.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>
@@ -332,6 +318,7 @@ function vFinal() {
     <div class="row"><button class="btn" data-act="twist" ${f.twist ? 'disabled' : ''}>${f.twist ? 'HR check unlocked' : '🔓 Unlock the confidential HR check (+100 XP)'}</button>${!f.vote && !f.twist ? '<span class="muted small">Cast your initial vote first.</span>' : ''}</div></section>
   ${f.twist ? `<section class="card" style="display:grid;gap:12px"><h3>Step 3. Decision matrix</h3><p class="muted">Tap a weight to mark each criterion Essential (×2) or Advantage (×1). Tap a cell to rate: ✓ meets (2), ~ partly (1), ✗ does not (0).</p>
     <div class="tablewrap"><table class="mx"><thead><tr><th>Criterion</th><th>Weight</th>${Object.values(names).map(n => `<th class="c">${esc(n)}</th>`).join('')}</tr></thead><tbody>${mx}<tr class="win"><td colspan="2">Weighted total</td>${Object.keys(names).map(k => `<td class="c tn">${tot[k]}</td>`).join('')}</tr></tbody></table></div>
+    <div class="grid2" style="align-items:center"><div>${radar(Object.keys(names).map(k => ({ id: k, color: FINALISTS[k].color, vals: MATRIX.map(r => (f.rate[r.id + '|' + k] || 0) / 2) })))}<div class="row small" style="justify-content:center">${Object.keys(names).map(k => `<span><i class="sw" style="background:${FINALISTS[k].color}"></i>${names[k]}</span>`).join('')}</div></div><div style="display:grid;gap:10px"><h4>Weighted totals</h4>${Object.keys(names).map(k => bar('fb-' + k, mxMax() ? tot[k] / mxMax() * 100 : 0, FINALISTS[k].color, names[k], tot[k] + ' / ' + mxMax())).join('')}</div></div>
     ${best[1] > 0 ? `<div class="note info small">Your matrix currently leads with <b>${names[best[0]]}</b>. A matrix helps your thinking, but you must still explain your choice.</div>` : ''}</section>
   <section class="card" style="display:grid;gap:12px"><h3>Step 4. Hiring committee verdict</h3>
     <div class="field"><label for="f-hire">1. Final decision</label><select id="f-hire" data-bind="fin.hire">${hireOpts}</select></div>
@@ -341,7 +328,7 @@ function vFinal() {
     <div class="field"><label for="f-plan">4. Fix the red flag: 30-day onboarding plan</label><textarea id="f-plan" data-bind="fin.plan" placeholder="Week 1… Week 2… Our supervisor will… We will check progress by…">${esc(f.plan)}</textarea></div>
     <div class="row"><button class="btn ok" data-act="submitFinal">Submit final verdict (+100 XP)</button>${f.submitted ? '<span class="pill ok">Submitted</span>' : ''}</div>
     ${f.submitted ? '<div class="note ok"><b>Verdict locked.</b> There is no single correct hire. Your lecturer will look for: evidence from both sides, a clear way through the contradiction, and a realistic plan for the red flag. Be ready to defend it aloud.</div>' : ''}</section>` : ''}
-  <div class="row"><button class="btn ghost" data-act="go" data-id="duel">Back</button><button class="btn" data-act="go" data-id="report">Next: Report and Exit Ticket</button></div>`;
+  <div class="row"><button class="btn ghost" data-act="go" data-id="match">Back</button><button class="btn" data-act="go" data-id="report">Next: Report and Exit Ticket</button></div>`;
 }
 
 /* ---- report ---- */
@@ -364,17 +351,18 @@ function vReport() {
   const chips = TERMS.map(t => `<button class="chip" data-act="exitTerm" data-id="${t.id}" aria-pressed="${used.has(t.id)}">${esc(t.term)}</button>`).join('');
   const prac = TERMS.map(t => `<option value="${t.id}" ${S.exit.practise === t.id ? 'selected' : ''}>${esc(t.term)}</option>`).join('');
   const x = xpParts();
-  return banner('report', 'Final round', 'Report and Exit Ticket', 'Copy your group table to Telegram, Padlet or Google Form, then finish with your exit ticket.', [`Auto-score ${f1(auto)} / 15`, `${xpTotal()} Arena XP`]) + `
+  return banner('report', 'Final', 'Report and Exit Ticket', 'Copy your group table to Telegram, Padlet or Google Form, then finish with your exit ticket.', [`Auto-score ${f1(auto)} / 15`, `${xpTotal()} Arena XP`]) + `
+  <section class="card" style="display:grid;gap:12px"><h3>Your journey</h3><div style="padding:6px 8px 40px">${journey()}</div><div class="donuts">${donut('dn-m', +f1(sc.match), 5, 'Correct matching', 'var(--accent)', 1)}${donut('dn-e', +f1(sc.ev), 5, 'Clear evidence', 'var(--ok)', 1)}${donut('dn-t', sc.term, 5, 'Terminology use', '#c2488a')}</div></section>
   <section class="card" style="display:grid;gap:12px"><h3>Group output table</h3><p class="muted">Built from the evidence you pinned. Short evidence is better than long paragraphs.</p>
     <div class="tablewrap"><table><thead><tr><th>Candidate</th><th>Suitable job ad</th><th>Evidence from job ad</th><th>Evidence from portfolio</th><th>Terminology used</th></tr></thead><tbody>${trs}</tbody></table></div>
     <div class="score"><div class="sc"><small>Correct matching</small><b>${f1(sc.match)} / 5</b></div><div class="sc"><small>Clear evidence</small><b>${f1(sc.ev)} / 5</b></div><div class="sc"><small>Terminology use</small><b>${sc.term} / 5</b></div><div class="sc"><small>Presentation and teamwork</small><b>Lecturer</b></div></div>
-    <div class="row"><button class="btn" data-act="copy" data-v="table">Copy group table</button><button class="btn ghost" data-act="copy" data-v="full">Copy full report</button></div>
+    <div class="row"><button class="btn ok" data-act="sync">Save to class sheet</button><button class="btn" data-act="copy" data-v="table">Copy group table</button><button class="btn ghost" data-act="copy" data-v="full">Copy full report</button></div>
     <p class="muted small">Tip: you can also take a screenshot of this page as proof of completion.</p></section>
   <section class="card" style="display:grid;gap:12px"><h3>Exit ticket</h3><p class="muted">Pick 3 job-ad terms you used today, then 1 term you still want to practise.</p>
     <div class="row"><button class="btn sm ghost" data-act="exitAuto">Suggest from my work</button><span class="pill">${S.exit.used.length} / 3 chosen</span></div><div class="chips">${chips}</div>
     <div class="field"><label for="x-prac">Term I still want to practise</label><select id="x-prac" data-bind="exit.practise"><option value="">-- Choose one --</option>${prac}</select></div>
     <div class="field"><label for="x-sen">Write one sentence using that term</label><input id="x-sen" type="text" data-bind="exit.sentence" value="${esc(S.exit.sentence)}" placeholder="e.g. The company offers a 3-month probation period."></div></section>
-  <section class="card flat" style="display:grid;gap:8px"><h3>Arena XP breakdown</h3><div class="small muted">Term Sprint ${x.sprint} • Sentences ${x.cloze} • Matches ${x.match} • Duels ${x.duel} • Spot the trap ${x.spot} • Vote ${x.vote} • HR twist ${x.twist} • Verdict ${x.verdict} • Exit ticket ${x.exit}</div>
+  <section class="card flat" style="display:grid;gap:8px"><h3>Arena XP breakdown</h3>${[['Word Hunt', x.hunt, 350], ['Matches', x.match, 525], ['Spot the trap', x.spot, 20], ['Initial vote', x.vote, 10], ['HR twist', x.twist, 100], ['Final verdict', x.verdict, 100], ['Exit ticket', x.exit, 30]].map(([l, v, mx], i) => bar('xb' + i, v / mx * 100, 'var(--accent)', l, v + ' / ' + mx)).join('')}
     <div class="row"><button class="btn sm ghost" data-act="reset">Clear this device and start over</button></div></section>
   <div class="row"><button class="btn ghost" data-act="go" data-id="final">Back</button></div>`;
 }
@@ -388,7 +376,7 @@ function loadL() { try { const j = JSON.parse(localStorage.getItem(LS_L)); if (A
 let LG = loadL(); const saveL = () => { try { localStorage.setItem(LS_L, JSON.stringify(LG)); } catch (e) { } };
 function openLecturer() { LT.open = true; drawLecturer(); }
 function drawLecturer() {
-  const tabs = [['time', 'Timer and call-out'], ['key', 'Answer key'], ['score', 'Scoring'], ['plan', 'Plan']];
+  const tabs = [['time', 'Timer and call-out'], ['key', 'Answer key'], ['score', 'Scoring'], ['board', 'Live board'], ['db', 'Database'], ['plan', 'Plan']];
   let body = '';
   if (LT.tab === 'time') {
     const i = LT.order[LT.co % LT.order.length], c = CLOZE[i]; const opts = shuffle([c.a, ...c.d], seeded(i + 3));
@@ -397,23 +385,38 @@ function drawLecturer() {
       <div class="card flat" style="display:grid;gap:12px"><div class="row" style="justify-content:space-between"><h3>Call-out cards</h3><span class="muted small">Groups hold up A, B, C or D on mini whiteboards or fingers. Reveal, then ask one group to justify.</span></div>
       <div class="callout">${esc(c.s).replace('___', '<mark>_______</mark>')}</div>
       <div class="grid2" style="gap:10px">${opts.map((id, k) => `<div class="card" style="padding:14px;font-size:1.3rem;font-weight:700;${LT.reveal && id === c.a ? 'border-color:var(--ok);background:var(--ok-bg)' : ''}"><span class="muted">${String.fromCharCode(65 + k)}.</span> ${esc(T_BY[id].term)}</div>`).join('')}</div>
-      ${LT.reveal ? `<div class="note ok"><b>${esc(T_BY[c.a].term)}</b>: ${esc(T_BY[c.a].def)}. <b>BM:</b> ${esc(T_BY[c.a].bm)}. <i>${esc(c.src)}</i></div>` : ''}
+      ${LT.reveal ? `<div class="note ok"><b>${esc(T_BY[c.a].term)}</b>: ${esc(T_BY[c.a].def)}. <i>${esc(c.src)}</i></div>` : ''}
       <div class="row"><button class="btn" data-act="coReveal">${LT.reveal ? 'Hide answer' : 'Reveal answer'}</button><button class="btn ghost" data-act="coNext">Next card</button></div></div></div>`;
   } else if (LT.tab === 'key') {
     body = `<div style="display:grid;gap:10px">${CIDS.map(c => { const C = CANDS[c], J = JOBS[C.job]; const top = LINKS[c].slice(0, 5).map(([a, p]) => `<li>${esc(J.lines[a][1])} <b>↔</b> ${esc(C.lines[p][1])}</li>`).join(''); return `<div class="card flat"><div class="row"><img class="thumb" src="${C.img}" alt=""><div><h3>${c}. ${esc(C.name)} → ${esc(J.short)}: ${esc(J.role)}</h3><span class="muted small">Terms in this ad: ${J.terms.map(t => T_BY[t].term).join(', ')}</span></div></div><ul style="margin:8px 0 0;padding-left:18px;display:grid;gap:3px;font-size:.92rem">${top}</ul></div>`; }).join('')}
       <div class="card flat"><h3>Likely mix-ups</h3><ul style="margin:6px 0 0;padding-left:18px;font-size:.94rem;display:grid;gap:4px"><li><b>B vs E:</b> both know Canva. Alya (fresh Diploma in Marketing, campaign records) fits NovaSpark. Farisya (CapCut, TikTok, 5-month social media internship) fits PixelBloom.</li><li><b>C vs D:</b> both hold a business diploma. Daniel has cold calls, KPI, own car, willing to travel. Siti has filing, minutes, Microsoft Office.</li><li><b>A:</b> the only SPM candidate. BrightMart asks for SPM or Certificate and welcomes school leavers.</li></ul></div>
       <div class="card flat"><h3>SD Dream World: discussion notes (no single right answer)</h3><ul style="margin:6px 0 0;padding-left:18px;font-size:.94rem;display:grid;gap:4px"><li><b>The trap:</b> “Fresh graduates strongly encouraged” vs “Minimum 1 year working experience in accounts required”. Good panels name it, then choose which line they treat as essential.</li><li><b>Sarah:</b> fits fresh-graduate intent, immediate start, fluent Mandarin, basic Autocount. Risk: last-minute panic, no month-end experience. Fix: buddy with the Senior Accountant, posting checklist, supervised month-end.</li><li><b>Amir:</b> meets the 1-year rule with SQL Accounting. Risk: lateness, skipped second checks, 1-month notice vs “within 2 weeks”. Fix: two-person check, deadline calendar, negotiate start date.</li><li><b>Aisyah:</b> strong reliability, but her year is logistics, not accounts, and no Autocount. Hardest to defend against the essential line. Fix would need formal accounting training.</li><li><b>Mark for:</b> evidence from both sides, honest use of the contradiction, and a realistic 30-day plan.</li></ul></div></div>`;
   } else if (LT.tab === 'score') {
-    const rows = [...LG].sort((a, b) => b.m.reduce((x, y) => x + y, 0) - a.m.reduce((x, y) => x + y, 0)).map(g => { const i = LG.indexOf(g); return `<div class="card flat" style="display:grid;gap:8px"><div class="row" style="justify-content:space-between"><b>${esc(g.n)}</b><span><b class="tn">${g.m.reduce((x, y) => x + y, 0)} / 20</b> <button class="btn sm ghost" data-act="lgDel" data-i="${i}" aria-label="Remove group">✕</button></span></div>${['Correct matching', 'Clear evidence', 'Terminology use', 'Presentation and teamwork'].map((c, k) => `<div class="rng"><label for="lg${i}-${k}">${c}</label><div class="row" style="flex-wrap:nowrap"><input id="lg${i}-${k}" type="range" min="0" max="5" step="1" value="${g.m[k]}" data-act="lgRange" data-i="${i}" data-k="${k}"><b class="tn" id="lgv${i}-${k}">${g.m[k]}</b></div></div>`).join('')}</div>`; }).join('');
-    body = `<div style="display:grid;gap:12px"><div class="row"><input id="lg-new" type="text" placeholder="New group name" style="flex:1;min-width:180px"><button class="btn" data-act="lgAdd">Add group</button><button class="btn ghost" data-act="lgCopy">Copy leaderboard</button></div>
-      <p class="muted small">Scores are saved on this device only. Rubric: 5 + 5 + 5 + 5 = 20 marks.</p>${rows || '<p class="muted">No groups yet.</p>'}</div>`;
+    const rows = [...LG].sort((a, b) => b.m.reduce((x, y) => x + y, 0) - a.m.reduce((x, y) => x + y, 0)).map(g => { const i = LG.indexOf(g); return `<div class="card flat" style="display:grid;gap:8px"><div class="row" style="justify-content:space-between"><b>${esc(g.n)}</b><span><b class="tn">${g.m.reduce((x, y) => x + y, 0)} / 20</b> <button class="btn sm ghost" data-act="lgDel" data-i="${i}" aria-label="Remove group">✕</button></span></div>${['Correct matching', 'Clear evidence', 'Terminology use', 'Presentation and teamwork'].map((c, k) => `<div class="rng"><label for="lg${i}-${k}">${c}</label><div class="row" style="flex-wrap:nowrap"><input id="lg${i}-${k}" type="range" min="0" max="5" step="0.5" value="${g.m[k]}" data-act="lgRange" data-i="${i}" data-k="${k}"><b class="tn" id="lgv${i}-${k}">${g.m[k]}</b></div></div>`).join('')}</div>`; }).join('');
+    body = `<div style="display:grid;gap:12px"><div class="row"><input id="lg-new" type="text" placeholder="New group name" style="flex:1;min-width:180px"><button class="btn" data-act="lgAdd">Add group</button><button class="btn ghost" data-act="lgLoad">Load groups from sheet</button><button class="btn ghost" data-act="lgSave">Save scores to sheet</button><button class="btn ghost" data-act="lgCopy">Copy leaderboard</button></div>
+      <p class="muted small">Loading from the sheet pre-fills the three auto-scored marks; you add Presentation and teamwork. Rubric: 5 + 5 + 5 + 5 = 20 marks.</p>${rows || '<p class="muted">No groups yet.</p>'}</div>`;
+  } else if (LT.tab === 'board') {
+    const src = LT.demo ? DB.demo : (DB.board || []);
+    const rows = src.map(r => ({ ...r, t: r.scored ? +r.total : +r.auto })).sort((a, b) => b.t - a.t || b.xp - a.xp);
+    body = `<div style="display:grid;gap:12px"><div class="row"><button class="btn" data-act="boardLoad">Refresh from sheet</button><button class="btn ghost" data-act="boardDemo">${LT.demo ? 'Stop demo' : 'Preview with demo groups'}</button><span class="pill">${LT.demo ? 'Demo data' : (DB.poll ? 'Auto-refresh every 8 s' : 'Not refreshing')}</span></div>
+      ${rows.length ? rows.map((r, i) => `<div class="card flat" style="display:grid;gap:8px"><div class="row" style="justify-content:space-between"><b style="font-size:1.2rem">#${i + 1} ${esc(r.group)}</b><span class="muted small">${esc(r.section || '')}</span></div>${bar('bd-' + r.group + '-m', r.t / 20 * 100, 'var(--accent)', r.scored ? 'Marks (scored)' : 'Marks (auto so far)', f1(r.t) + ' / 20')}${bar('bd-' + r.group + '-x', Math.min(100, r.xp / 9), 'var(--ok)', 'Arena XP', r.xp)}</div>`).join('') : '<div class="note info">No groups yet. Groups appear here once they enter a group name and the sheet is connected.</div>'}</div>`;
+  } else if (LT.tab === 'db') {
+    body = `<div style="display:grid;gap:12px"><div class="note info">Students' tablets save to your Google Sheet through an Apps Script web app. Set the URL once in <b>config.js</b> (for every student device). The fields below apply to this device only and are for you.</div>
+      <div class="field"><label for="db-url">Web App URL</label><input id="db-url" type="text" value="${esc(lsGet('jma-db-url') || (window.JMA_CONFIG || {}).url || '')}" placeholder="https://script.google.com/macros/s/…/exec"></div>
+      <div class="grid2"><div class="field"><label for="db-code">Class code</label><input id="db-code" type="text" value="${esc(dbCode())}" placeholder="same as CLASS_CODE in Code.gs"></div><div class="field"><label for="db-pin">Lecturer PIN</label><input id="db-pin" type="text" value="${esc(dbPin())}" placeholder="same as LECTURER_PIN in Code.gs"></div></div>
+      <div class="row"><button class="btn" data-act="dbSave">Save on this device</button><button class="btn ghost" data-act="dbTest">Test connection</button></div>
+      <div class="card flat"><h3>What gets recorded</h3><ul style="margin:6px 0 0;padding-left:18px;display:grid;gap:4px;font-size:.94rem"><li><b>Groups:</b> one row per group with XP, auto-marks, rounds done, final decision.</li><li><b>Matches:</b> one row per candidate with the job chosen, wrong attempts, strong pairs, evidence and terms.</li><li><b>Verdicts:</b> SD Dream World vote, decision, contradiction, defence and 30-day plan.</li><li><b>Judge:</b> peer judge cards. <b>Scores:</b> your final rubric marks.</li></ul></div></div>`;
   } else {
-    body = `<div style="display:grid;gap:12px"><div class="card flat"><h3>Face-to-face moves that make it active</h3><ul style="margin:8px 0 0;padding-left:18px;display:grid;gap:6px"><li><b>Gallery walk:</b> tape the 5 job ads on one wall and the 5 portfolios on another. Groups walk, underline, then pin matches on the device.</li><li><b>Stand-up call-out:</b> use the call-out cards. Groups show A to D. Wrong groups sit, right groups defend.</li><li><b>Swap and challenge:</b> after locking, each group sends one member to another group to ask a duel question.</li><li><b>Hot-seat role-play:</b> in Round 4, three volunteers read the finalist answers aloud while the panel interviews them.</li><li><b>Judge cards:</b> every non-presenting group fills a card for the group at the front.</li></ul></div>
-      <div class="card flat"><h3>Suggested timing (about 100 minutes)</h3><div class="timeline">${[['5', 'Start and team set-up'], ['12', 'Term Sprint'], ['25', 'Match and Prove'], ['30', 'Duel cards, pitch rehearsal, 2-minute presentations'], ['20', 'SD Dream World'], ['5', 'Report and exit ticket']].map(([a, b]) => `<div class="tl"><b>${a} min</b><span>${b}</span></div>`).join('')}</div></div>
+    body = `<div style="display:grid;gap:12px"><div class="card flat"><h3>Face-to-face moves that make it active</h3><ul style="margin:8px 0 0;padding-left:18px;display:grid;gap:6px"><li><b>Gallery walk:</b> print the 5 job ads on one wall and the 5 profiles on another. Teams walk, underline key words, then play Word Hunt.</li><li><b>Team race:</b> all teams press Start together in Word Hunt. Compare combos on the Live board.</li><li><b>Stand-up call-out:</b> use the call-out cards. Teams show A to D. Wrong teams sit, right teams defend.</li><li><b>Swap and challenge:</b> after locking a match, send one member to another team to challenge their evidence.</li><li><b>Hot-seat role-play:</b> in the Bonus, three volunteers read the finalist answers aloud while the panel interviews them.</li></ul></div>
+      <div class="card flat"><h3>Suggested timing (about 100 minutes)</h3><div class="timeline">${[['5', 'Briefing and team set-up'], ['15', 'Activity 1: Word Hunt'], ['35', 'Activity 2: Match and Prove, then 2-minute defence per group'], ['25', 'Bonus: SD Dream World'], ['5', 'Report and exit ticket']].map(([a, b]) => `<div class="tl"><b>${a} min</b><span>${b}</span></div>`).join('')}</div></div>
       <div class="card flat"><h3>Rubric (20 marks)</h3><p>Correct matching 5 • Clear evidence 5 • Terminology use 5 • Presentation and teamwork 5. The app auto-scores the first three from each group's own device to help you check; you decide the final marks.</p></div></div>`;
   }
+  if (!LT.open) return;
   $('#layer').innerHTML = `<div class="modal"><div class="sheet"><div class="head"><h3>Lecturer panel</h3><button class="btn sm" data-act="closeLayer">Close</button></div><div class="ltabs">${tabs.map(([id, l]) => `<button class="chip" aria-pressed="${LT.tab === id}" data-act="ltab" data-id="${id}">${l}</button>`).join('')}</div>${body}</div></div>`;
+  postRender($('#layer'));
 }
+function stopPoll() { clearInterval(DB.poll); DB.poll = null; }
+function startPoll() { stopPoll(); if (!dbUrl() || LT.demo) return; DB.poll = setInterval(async () => { if (!LT.open || LT.tab !== 'board') { stopPoll(); return; } if (await dbLoadBoard()) drawLecturer(); }, 8000); }
 
 /* ---------- events ---------- */
 document.addEventListener('click', e => {
@@ -427,13 +430,14 @@ document.addEventListener('click', e => {
     case 'tReset': tSet(STAGES.find(s => s.id === S.stage).min); break;
     case 'tStart': tStart(+d.v); break;
     case 'lecturer': openLecturer(); break;
-    case 'closeLayer': $('#layer').innerHTML = ''; LT.open = false; break;
+    case 'closeLayer': $('#layer').innerHTML = ''; LT.open = false; stopPoll(); break;
     case 'closeLayerBg': if (e.target === el) { $('#layer').innerHTML = ''; } break;
     case 'poster': openPoster(d.v, d.t); break;
-    case 'bm': S.bm = !S.bm; save(); render(); break;
-    case 'smStart': smStart(); break;
-    case 'smT': smPick('t', d.id); break;
-    case 'smD': smPick('d', d.id); break;
+    case 'huStart': huStart(); break;
+    case 'huPick': huAnswer(d.id); break;
+    case 'huSrc': huSource(d.id); break;
+    case 'huCard': huCard(d.id); break;
+    case 'files': $('#layer').innerHTML = `<div class="modal" data-act="closeLayerBg"><div class="sheet"><div class="head"><h3>Case Files</h3><button class="btn sm" data-act="closeLayer">Close</button></div>${caseFiles()}</div></div>`; break;
     case 'cloze': { const i = +d.i; const q = S.cloze[i] = S.cloze[i] || { t: [], ok: false }; if (q.ok) break; q.t.push(d.id); if (d.id === CLOZE[i].a) q.ok = true; save(); render(); break; }
     case 'cand': S.ui.cand = d.id; S.ui.pa = S.ui.pc = null; save(); render(); break;
     case 'job': { const m = M(cid); if (m.locked) break; m.job = m.job === d.id ? '' : d.id; m.pairs = []; m.terms = []; m.msg = ''; S.ui.pa = S.ui.pc = null; save(); render(); break; }
@@ -454,7 +458,7 @@ document.addEventListener('click', e => {
       if (m.pairs.length < 2) { toast('Pin at least 2 evidence pairs first.'); break; }
       if (m.terms.length < 1) { toast('Choose at least 1 term from the ad.'); break; }
       if (m.job !== C.job) { m.wrong++; m.job = ''; m.pairs = []; m.terms = []; m.msg = 'Not quite. ' + C.hint; toast('That ad is not the best match. Try again.'); }
-      else { const first = !m.locked; m.locked = true; m.correct = true; m.msg = ''; toast(first ? 'Match locked. Well done!' : 'Evidence re-checked.'); }
+      else { const first = !m.locked; m.locked = true; m.correct = true; m.msg = ''; if (first) ANIM = cid; toast(first ? 'Match locked. Well done!' : 'Evidence re-checked.'); if (first) setTimeout(() => burst($('[data-act=lock]')), 60); }
       save(); render(); break; }
     case 'duel': { const i = +d.i, k = +d.k; const q = S.duel[i] = S.duel[i] || { t: [], ok: false }; if (q.ok) break; q.t.push(k); if (k === DUELS[i].a) q.ok = true; save(); render(); break; }
     case 'pitchC': S.pitchCand = d.id; save(); render(); break;
@@ -468,14 +472,21 @@ document.addEventListener('click', e => {
     case 'twist': { if (!S.fin.vote) { toast('Cast your initial vote first.'); break; } S.fin.twist = true; save(); render(); toast('Confidential HR check unlocked.'); break; }
     case 'weight': { const w = S.fin.weights; w[d.id] = w[d.id] === 2 ? 1 : 2; save(); render(); break; }
     case 'rate': { const k = d.id + '|' + d.k, r = S.fin.rate, v = r[k]; if (v === undefined) r[k] = 2; else if (v === 2) r[k] = 1; else if (v === 1) r[k] = 0; else delete r[k]; save(); render(); break; }
-    case 'submitFinal': { const f = S.fin; if (!f.hire) { toast('Choose your final decision.'); break; } if (f.contra.trim().length < 15 || f.defence.trim().length < 20 || f.plan.trim().length < 15) { toast('Complete all four parts. Write at least a full sentence for each.'); break; } f.submitted = true; save(); render(); toast('Final verdict submitted. +100 XP'); break; }
+    case 'submitFinal': { const f = S.fin; if (!f.hire) { toast('Choose your final decision.'); break; } if (f.contra.trim().length < 15 || f.defence.trim().length < 20 || f.plan.trim().length < 15) { toast('Complete all four parts. Write at least a full sentence for each.'); break; } f.submitted = true; save(); render(); toast('Final verdict submitted. +100 XP'); burst(); break; }
     case 'exitTerm': { const u = S.exit.used, i = u.indexOf(d.id); if (i >= 0) u.splice(i, 1); else if (u.length < 3) u.push(d.id); else toast('Choose only 3 terms.'); save(); render(); break; }
     case 'exitAuto': { const set = new Set(); CIDS.forEach(c => { validTerms(c).forEach(t => set.add(t)); if (set.size < 3) M(c).terms.forEach(t => set.add(t)); }); S.exit.used = [...set].slice(0, 3); if (S.exit.used.length < 3) toast('Lock some matches first to get suggestions.'); save(); render(); break; }
+    case 'sync': syncNow(true); break;
     case 'copy': { if (d.v === 'table') copyText(tableText()); else if (d.v === 'full') copyText(reportText()); else { const c = $('.sentence[style*="pre-line"]'); copyText(c ? c.textContent : ''); } break; }
     case 'reset': $('#layer').innerHTML = `<div class="modal"><div class="sheet" style="max-width:480px"><h3>Clear everything on this device?</h3><p>Your matches, answers and scores will be removed. This cannot be undone.</p><div class="row"><button class="btn ghost" data-act="closeLayer">Keep my work</button><button class="btn" style="background:var(--bad);border-color:var(--bad)" data-act="resetYes">Clear and restart</button></div></div></div>`; break;
     case 'resetYes': S = fresh(); save(); $('#layer').innerHTML = ''; go('start'); break;
     /* lecturer */
-    case 'ltab': LT.tab = d.id; drawLecturer(); break;
+    case 'ltab': LT.tab = d.id; stopPoll(); drawLecturer(); if (d.id === 'board') { if (!LT.demo && dbUrl()) dbLoadBoard().then(r => { if (r) { drawLecturer(); startPoll(); } }); } break;
+    case 'boardLoad': dbLoadBoard().then(r => { if (r) { LT.demo = false; drawLecturer(); startPoll(); } }); break;
+    case 'boardDemo': LT.demo = !LT.demo; if (LT.demo) { DB.demo = demoBoard(); stopPoll(); } else startPoll(); drawLecturer(); break;
+    case 'dbSave': lsSet('jma-db-url', $('#db-url').value.trim()); lsSet('jma-db-code', $('#db-code').value.trim()); lsSet('jma-db-pin', $('#db-pin').value.trim()); toast('Saved on this device.'); setDbStatus('off'); break;
+    case 'dbTest': lsSet('jma-db-url', $('#db-url').value.trim()); lsSet('jma-db-code', $('#db-code').value.trim()); lsSet('jma-db-pin', $('#db-pin').value.trim()); dbTest(); break;
+    case 'lgLoad': dbLoadBoard().then(rows => { if (!rows) return; rows.forEach(r => { const f = LG.find(g => g.n === r.group); const m = [Math.round(r.match * 2) / 2, Math.round(r.evidence * 2) / 2, r.term, r.scored ? r.presentation : 0]; if (f) { f.m = f.m[3] ? [m[0], m[1], m[2], f.m[3]] : m; f.sec = r.section; } else LG.push({ n: r.group, sec: r.section, m }); }); saveL(); drawLecturer(); toast('Loaded ' + rows.length + ' groups.'); }); break;
+    case 'lgSave': dbSaveScores(LG.map(g => ({ group: g.n, section: g.sec || '', m: g.m }))); break;
     case 'coReveal': LT.reveal = !LT.reveal; drawLecturer(); break;
     case 'coNext': LT.co++; LT.reveal = false; drawLecturer(); break;
     case 'lgAdd': { const n = $('#lg-new').value.trim(); if (!n) { toast('Type a group name.'); break; } LG.push({ n, m: [0, 0, 0, 0] }); saveL(); drawLecturer(); break; }

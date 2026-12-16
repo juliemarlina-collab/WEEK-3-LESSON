@@ -1,22 +1,22 @@
 /* Job Match Arena: content data. All names, companies and details come from the class job-ad and portfolio posters. */
 
 const TERMS = [
-  { id: 'rem', term: 'Remuneration', def: 'Total salary / pay package', bm: 'Saraan: gaji dan faedah keseluruhan', ex: 'Remuneration & Benefits: Basic salary RM1,700 – RM1,900', core: true },
-  { id: 'kpi', term: 'KPI', def: 'Work target to achieve', bm: 'Petunjuk Prestasi Utama: sasaran kerja yang perlu dicapai', ex: 'Achieve monthly KPI and sales targets', core: true },
-  { id: 'b2b', term: 'B2B / B2C', def: 'Business-to-business / business-to-customer', bm: 'Perniagaan kepada perniagaan / perniagaan kepada pengguna', ex: 'Sales segment: B2B and B2C', core: true },
-  { id: 'adhoc', term: 'Ad hoc tasks', def: 'Extra tasks given when needed', bm: 'Tugas tambahan yang diberi apabila perlu', ex: 'Perform ad hoc tasks assigned by the supervisor', core: true },
-  { id: 'fast', term: 'Fast-paced', def: 'Busy workplace that needs quick action', bm: 'Persekitaran kerja yang sibuk dan memerlukan tindakan pantas', ex: 'Able to multitask in a fast-paced environment', core: true },
-  { id: 'cold', term: 'Cold call', def: 'Contacting a new potential customer', bm: 'Menghubungi bakal pelanggan baharu secara terus', ex: 'Conduct cold calls and follow-up with potential clients', core: true },
-  { id: 'lead', term: 'Lead generation', def: 'Finding potential customers', bm: 'Penjanaan prospek: mencari bakal pelanggan', ex: 'Generate new leads and identify business prospects', core: true },
-  { id: 'client', term: 'Client servicing', def: 'Supporting and maintaining clients', bm: 'Memberi sokongan dan mengekalkan hubungan dengan klien', ex: 'Experience in lead generation and client servicing', core: true },
-  { id: 'prob', term: 'Probation period', def: 'Trial working period', bm: 'Tempoh percubaan sebelum disahkan jawatan', ex: 'Probation period: 3 months', core: true },
-  { id: 'career', term: 'Career advancement', def: 'Opportunity to grow in career', bm: 'Peluang untuk maju dalam kerjaya', ex: 'Career advancement opportunities', core: true },
-  { id: 'report', term: 'Reporting line', def: 'The person you report to at work', bm: 'Barisan pelaporan: penyelia atau pengurus yang anda laporkan kepadanya', ex: 'Reporting line: Administration Manager' },
-  { id: 'comm', term: 'Commission / incentive', def: 'Extra pay for sales or good performance', bm: 'Komisen atau insentif atas jualan atau prestasi', ex: 'Commission and performance incentive' },
-  { id: 'ot', term: 'Overtime (OT) claim', def: 'Payment for extra hours worked', bm: 'Tuntutan bayaran kerja lebih masa', ex: 'Overtime (OT) claim' },
-  { id: 'hybrid', term: 'Hybrid work mode', def: 'A mix of office work and remote work', bm: 'Mod kerja campuran: di pejabat dan dari rumah', ex: 'Work mode: On-site / Hybrid discussion during interview' },
-  { id: 'adv', term: 'An advantage / preferred', def: 'Not compulsory, but gives the applicant an edge', bm: 'Satu kelebihan (bukan wajib)', ex: 'Basic computer knowledge is an advantage' },
-  { id: 'ess', term: 'Essential requirement', def: 'A must-have condition for the job', bm: 'Syarat wajib untuk jawatan ini', ex: 'Minimum qualification: SPM or Certificate' }
+  { id: 'rem', term: 'Remuneration', def: 'Total salary / pay package', ex: 'Remuneration & Benefits: Basic salary RM1,700 – RM1,900', core: true },
+  { id: 'kpi', term: 'KPI', def: 'Work target to achieve', ex: 'Achieve monthly KPI and sales targets', core: true },
+  { id: 'b2b', term: 'B2B / B2C', def: 'Business-to-business / business-to-customer', ex: 'Sales segment: B2B and B2C', core: true },
+  { id: 'adhoc', term: 'Ad hoc tasks', def: 'Extra tasks given when needed', ex: 'Perform ad hoc tasks assigned by the supervisor', core: true },
+  { id: 'fast', term: 'Fast-paced', def: 'Busy workplace that needs quick action', ex: 'Able to multitask in a fast-paced environment', core: true },
+  { id: 'cold', term: 'Cold call', def: 'Contacting a new potential customer', ex: 'Conduct cold calls and follow-up with potential clients', core: true },
+  { id: 'lead', term: 'Lead generation', def: 'Finding potential customers', ex: 'Generate new leads and identify business prospects', core: true },
+  { id: 'client', term: 'Client servicing', def: 'Supporting and maintaining clients', ex: 'Experience in lead generation and client servicing', core: true },
+  { id: 'prob', term: 'Probation period', def: 'Trial working period', ex: 'Probation period: 3 months', core: true },
+  { id: 'career', term: 'Career advancement', def: 'Opportunity to grow in career', ex: 'Career advancement opportunities', core: true },
+  { id: 'report', term: 'Reporting line', def: 'The person you report to at work', ex: 'Reporting line: Administration Manager' },
+  { id: 'comm', term: 'Commission / incentive', def: 'Extra pay for sales or good performance', ex: 'Commission and performance incentive' },
+  { id: 'ot', term: 'Overtime (OT) claim', def: 'Payment for extra hours worked', ex: 'Overtime (OT) claim' },
+  { id: 'hybrid', term: 'Hybrid work mode', def: 'A mix of office work and remote work', ex: 'Work mode: On-site / Hybrid discussion during interview' },
+  { id: 'adv', term: 'An advantage / preferred', def: 'Not compulsory, but gives the applicant an edge', ex: 'Basic computer knowledge is an advantage' },
+  { id: 'ess', term: 'Essential requirement', def: 'A must-have condition for the job', ex: 'Minimum qualification: SPM or Certificate' }
 ];
 
 /* Fill-in-the-blank items built from the real job ads. d = distractor term ids */
@@ -436,10 +436,13 @@ const ROLES = [
 ];
 
 const STAGES = [
-  { id: 'start', label: 'Start', min: 5 },
-  { id: 'sprint', label: 'Term Sprint', min: 12 },
-  { id: 'match', label: 'Match & Prove', min: 25 },
-  { id: 'duel', label: 'Duel & Pitch', min: 30 },
-  { id: 'final', label: 'SD Dream World', min: 20 },
+  { id: 'start', label: 'Briefing', min: 5 },
+  { id: 'hunt', label: 'Activity 1: Word Hunt', min: 15 },
+  { id: 'match', label: 'Activity 2: Match & Prove', min: 35 },
+  { id: 'final', label: 'Bonus: SD Dream World', min: 25 },
   { id: 'report', label: 'Report & Exit', min: 5 }
 ];
+/* Word Hunt: 10 words. Where each word can be found in the Case Files (posters). */
+const HUNT_IDS = ['rem', 'kpi', 'b2b', 'adhoc', 'fast', 'cold', 'lead', 'client', 'prob', 'career'];
+const HUNT_RX = { kpi: /\bKPI/, b2b: /B2B/, adhoc: /ad hoc/i, fast: /fast-paced/i, cold: /cold call/i, lead: /lead generation|new leads/i, client: /client/i, prob: /probation/i, career: /career advancement/i };
+
